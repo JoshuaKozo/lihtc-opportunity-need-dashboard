@@ -17,7 +17,7 @@ const titleCase = (s) => String(s || "").replace(/\b\w/g, (c) => c.toUpperCase()
 const REDUCED = window.matchMedia("(prefers-reduced-motion: reduce)");
 const fmtInt = new Intl.NumberFormat("en-US", { maximumFractionDigits: 0 });
 const tractNo = (n) => String(n || "").replace(/^Census Tract\s*/i, "Tract ");
-// ?theme=light or ?theme=dark pins the color scheme (otherwise it follows the system)
+// Dark by default (index.html sets data-theme="dark"); ?theme=light switches to the light scheme
 { const th = new URLSearchParams(location.search).get("theme"); if (th === "light" || th === "dark") document.documentElement.dataset.theme = th; }
 
 const cssVar = (n) => getComputedStyle(document.documentElement).getPropertyValue(n).trim();
