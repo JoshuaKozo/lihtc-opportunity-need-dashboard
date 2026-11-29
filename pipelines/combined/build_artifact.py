@@ -67,11 +67,11 @@ def script() -> str:
     # No street map: draw place labels instead, and keep the fills at full strength.
     js = sub(js, "  const zoomedIn = state.map && state.map.getZoom() >= 13;\n", "")
     js = sub(js, "fillOpacity: (k === null ? 0.55 : 0.76) * (zoomedIn ? 0.55 : 1),", "fillOpacity: k === null ? 0.55 : 0.76,")
-    js = sub(js, '''  const map = L.map("map", { preferCanvas: true }).setView([33.82, -84.39], 9);
+    js = sub(js, '''  const map = L.map("map", { preferCanvas: true, zoomSnap: sheet.mounted ? 0.25 : 1 }).setView([33.82, -84.39], 9);
   L.tileLayer("https://tile.openstreetmap.org/{z}/{x}/{y}.png", {
     maxZoom: 19, attribution: '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors',
   }).addTo(map);
-''', '''  const map = L.map("map", { preferCanvas: true, minZoom: 8, maxZoom: 16 }).setView([33.82, -84.39], 9);
+''', '''  const map = L.map("map", { preferCanvas: true, zoomSnap: sheet.mounted ? 0.25 : 1, minZoom: 8, maxZoom: 16 }).setView([33.82, -84.39], 9);
 ''')
     js = sub(js, '''  let lastZ = map.getZoom();
   map.on("zoomend", () => { const z = map.getZoom(); if ((z >= 13) !== (lastZ >= 13)) restyle(); lastZ = z; });

@@ -340,7 +340,8 @@ function restyle() {
 }
 
 function initMap() {
-  const map = L.map("map", { preferCanvas: true }).setView([33.82, -84.39], 9);
+  // phones zoom in quarter steps, so the whole region can fill a narrow screen
+  const map = L.map("map", { preferCanvas: true, zoomSnap: sheet.mounted ? 0.25 : 1 }).setView([33.82, -84.39], 9);
   L.tileLayer("https://tile.openstreetmap.org/{z}/{x}/{y}.png", {
     maxZoom: 19, attribution: '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors',
   }).addTo(map);
@@ -358,6 +359,8 @@ function initMap() {
       l.on("click", (e) => { e.originalEvent._handled = true; select(f, e.latlng); });
     },
   }).addTo(map);
+  map.on("movestart", () => { state.mapMoving = true; });
+  map.on("moveend", () => { state.mapMoving = false; });
   let lastZ = map.getZoom();
   map.on("zoomend", () => { const z = map.getZoom(); if ((z >= 13) !== (lastZ >= 13)) restyle(); lastZ = z; });
   state.map = map;
@@ -554,7 +557,7 @@ function openItem(item) {
     if (item.kind === "address") $("#lookup-input").value = item.name;
     select(f, ll, item.kind === "address" ? "this address" : "the spot you clicked");
   } else {
-    state.map.fitBounds(f._layer.getBounds(), { maxZoom: 14, padding: [40, 40] });
+    state.map.fitBounds(f._layer.getBounds(), fitOpts());
     select(f);
   }
 }
@@ -928,6 +931,12 @@ const railOverlay = window.matchMedia("(max-width: 1179px)");
 const RAIL_KEY = "site-finder-rail-open";
 function railPref() { try { return localStorage.getItem(RAIL_KEY) !== "0"; } catch { return true; } }
 function setRail(open, save = false) {
+  if (sheet.mounted) {   // phones: the rail is the sheet's "Tracts" pane
+    $("#rail-btn").setAttribute("aria-expanded", String(open));
+    if (open) { setSheet(sheet.detent === "full" ? "full" : "half", "tracts"); revealSelection(); }
+    else if (sheet.pane === "tracts" && sheet.detent !== "peek") setSheet("peek");
+    return;
+  }
   const app = $("#app"), overlay = railOverlay.matches, scrim = $("#scrim");
   app.classList.toggle("rail-closed", !open);
   app.classList.toggle("rail-open", open);
@@ -939,6 +948,184 @@ function setRail(open, save = false) {
   if (!overlay) setTimeout(() => state.map?.invalidateSize({ pan: false }), REDUCED.matches ? 0 : 320);
 }
 
+
+/* ── phones: the map fills the screen; search and the panels live in a bottom sheet (Apple Maps style) ──
+ * The sheet has three stops (peek, half, full). It tracks the finger 1:1, carries the release velocity into a spring,
+ * projects a flick to where it's heading, rubber-bands past its ends, and can be grabbed again mid-flight. */
+const phoneMQ = window.matchMedia("(max-width: 759px)");
+const sheet = { el: null, mounted: false, y: 0, v: 0, raf: 0, detent: "peek", pane: null, drag: null, homes: [], dragged: false };
+const SHEET_ICONS = {
+  priority: '<path d="M2 5h7M12 5h2M2 11h2M7 11h7"/><circle cx="10.5" cy="5" r="1.5"/><circle cx="5.5" cy="11" r="1.5"/>',
+  score: '<path d="M2.5 11.5a5.5 5.5 0 0 1 11 0"/><path d="m8 11.5 2.6-3.4"/>',
+  tracts: '<path d="M2.5 13.5V9M6.2 13.5V5.5M9.8 13.5V7.5M13.5 13.5V3"/>',
+  deal: '<rect x="3" y="2.5" width="10" height="11" rx="1.5"/><path d="m5.5 6 1 1 2-2M5.5 10.5h5"/>',
+};
+const SHEET_PANES = [["priority", "Priority"], ["score", "Score"], ["tracts", "Tracts"]];
+const ico = (k) => `<svg class="ico" viewBox="0 0 16 16" aria-hidden="true">${SHEET_ICONS[k]}</svg>`;
+function buildSheet() {
+  const el = document.createElement("section");
+  el.className = "sheet"; el.id = "sheet"; el.setAttribute("aria-label", "Search and panels");
+  el.innerHTML = `<i class="sheet-safe" aria-hidden="true"></i>
+    <div class="sheet-head" id="sheet-head">
+      <button class="sheet-grab" type="button" id="sheet-grab" aria-label="Expand the panel"><span></span></button>
+      <div class="sheet-search" id="sheet-search"></div>
+      <div class="sheet-tabs" role="toolbar" aria-label="Panels">
+        ${SHEET_PANES.map(([k, label]) => `<button type="button" class="sheet-tab" data-pane="${k}" aria-expanded="false" aria-controls="sheet-pane-${k}">${ico(k)}<span>${label}</span></button>`).join("")}
+        <button type="button" class="sheet-tab" data-open-deal>${ico("deal")}<span>Deal</span></button>
+      </div>
+    </div>
+    <div class="sheet-body" id="sheet-body">
+      ${SHEET_PANES.map(([k, label]) => `<div class="sheet-pane" id="sheet-pane-${k}" data-pane="${k}" role="region" aria-label="${label}" hidden></div>`).join("")}
+    </div>`;
+  const head = el.querySelector("#sheet-head");
+  head.addEventListener("pointerdown", sheetDown);   // move and up are watched on the window while a press is down
+  head.addEventListener("click", (e) => { if (sheet.dragged) { e.preventDefault(); e.stopPropagation(); sheet.dragged = false; } }, true);
+  el.querySelector("#sheet-grab").addEventListener("click", () => setSheet({ peek: "half", half: "full", full: "peek" }[sheet.detent]));
+  el.querySelectorAll(".sheet-tab[data-pane]").forEach((b) => b.addEventListener("click", () => {
+    const k = b.dataset.pane;
+    if (sheet.pane === k && sheet.detent !== "peek") setSheet("peek");   // pressing the open panel's button closes it
+    else setSheet(sheet.detent === "full" ? "full" : "half", k);
+  }));
+  return el;
+}
+function mountPhone(on) {
+  if (on === sheet.mounted) return;
+  if (on) {
+    sheet.el ||= buildSheet();
+    document.body.append(sheet.el);
+    const moves = [[$("#lookup"), "#sheet-search"], [$(".lookup-note"), "#sheet-search"], [$(".controls"), "#sheet-pane-priority"],
+      [$("#results"), "#sheet-pane-score"], [$("#rail"), "#sheet-pane-tracts"]];
+    sheet.homes = moves.map(([n, to]) => { const ph = document.createComment("phone sheet"); n.before(ph); $(to).append(n); return [n, ph]; });
+    $("#rail").inert = false;
+    document.body.classList.add("phone");
+    sheet.mounted = true;
+    setSheet(sheet.detent, null, { instant: true });
+  } else {
+    cancelAnimationFrame(sheet.raf);
+    sheet.homes.forEach(([n, ph]) => ph.replaceWith(n));
+    sheet.homes = [];
+    sheet.el.remove();
+    document.body.classList.remove("phone");
+    sheet.mounted = false;
+    setRail(railOverlay.matches ? false : railPref());
+  }
+  if (state.map) state.map.options.zoomSnap = on ? 0.25 : 1;   // phones zoom in quarter steps (see initMap)
+  setTimeout(() => state.map?.invalidateSize({ pan: false }), 0);
+}
+const topInset = () => $(".appbar").getBoundingClientRect().bottom;
+function sheetVisible(detent) {   // how much of the screen the sheet covers at a stop
+  const full = sheet.el.offsetHeight, peek = $("#sheet-head").offsetHeight + sheet.el.querySelector(".sheet-safe").offsetHeight;
+  if (detent === "full") return full;
+  if (detent === "half") {   // half the screen, or less when the open panel is short (Priority is one slider)
+    const pane = sheet.pane && $(`#sheet-pane-${sheet.pane}`), safe = sheet.el.querySelector(".sheet-safe").offsetHeight;
+    const fit = pane ? peek + pane.scrollHeight + 28 : Infinity;
+    return Math.min(full, Math.max(peek + 96, Math.min(Math.round(innerHeight * 0.52), fit + safe)));
+  }
+  return peek;
+}
+const sheetY = (detent) => sheet.el.offsetHeight - sheetVisible(detent);
+function sheetApply() { sheet.el.style.transform = `translate3d(0, ${sheet.y.toFixed(2)}px, 0)`; }
+function sheetSettle() {   // at rest: let the panel's content scroll fully into view, and keep the hidden part out of tab order
+  sheet.el.style.setProperty("--sheet-y", `${Math.max(0, sheet.y)}px`);
+  $("#sheet-body").inert = sheet.detent === "peek";
+  $("#sheet-grab").setAttribute("aria-label", sheet.detent === "full" ? "Collapse the panel" : "Expand the panel");
+}
+function showPane(k) {
+  if (sheet.pane !== k) $("#sheet-body").scrollTop = 0;
+  sheet.pane = k;
+  sheet.el.querySelectorAll(".sheet-pane").forEach((p) => { p.hidden = p.dataset.pane !== k; });
+}
+function setSheet(detent, pane = null, opts = {}) {
+  if (!sheet.mounted) return;
+  if (detent !== "peek" && !pane && !sheet.pane) pane = state.selected ? "tracts" : "score";
+  if (pane) showPane(pane);
+  sheet.detent = detent;
+  sheet.el.querySelectorAll(".sheet-tab[data-pane]").forEach((b) => {
+    const on = b.dataset.pane === sheet.pane && detent !== "peek";
+    b.classList.toggle("on", on); b.setAttribute("aria-expanded", String(on));
+  });
+  const target = sheetY(detent);
+  if (opts.instant || REDUCED.matches || tour.i >= 0) {
+    cancelAnimationFrame(sheet.raf); sheet.y = target; sheet.v = 0; sheetApply(); sheetSettle(); return;
+  }
+  sheetSpring(target, opts.velocity || 0, opts.damping || 1);
+}
+// A spring with Apple's two parameters: damping ratio (1 = no overshoot) and response (seconds). It starts from the
+// sheet's current on-screen position and speed, so a new target mid-flight never jumps.
+function sheetSpring(target, v0, damping, response = 0.38) {
+  cancelAnimationFrame(sheet.raf);
+  sheet.v = v0;
+  const k = (2 * Math.PI / response) ** 2, c = (4 * Math.PI * damping) / response, lo = 0, hi = sheetY("peek");
+  let last = performance.now();
+  const step = (now) => {
+    let dt = Math.min(0.064, (now - last) / 1000);
+    last = now;
+    while (dt > 0) { const h = Math.min(dt, 1 / 240); sheet.v += (-k * (sheet.y - target) - c * sheet.v) * h; sheet.y += sheet.v * h; dt -= h; }
+    if ((target <= lo && sheet.y < lo) || (target >= hi && sheet.y > hi)) { sheet.y = target; sheet.v = 0; }   // the ends are walls
+    if (Math.abs(sheet.y - target) < 0.4 && Math.abs(sheet.v) < 6) { sheet.y = target; sheet.v = 0; sheetApply(); sheetSettle(); return; }
+    sheetApply();
+    sheet.raf = requestAnimationFrame(step);
+  };
+  sheet.raf = requestAnimationFrame(step);
+}
+const rubber = (over, dim, c = 0.55) => (over * dim * c) / (dim + c * Math.abs(over));
+function sheetDown(e) {
+  if (e.button > 0 || e.target.closest("input, .suggest")) return;
+  const moving = !!sheet.raf && sheet.v !== 0;
+  cancelAnimationFrame(sheet.raf); sheet.raf = 0;   // catch it mid-flight, where it is on screen now
+  sheet.drag = { id: e.pointerId, y0: e.clientY, s0: sheet.y, moved: false, wasMoving: moving, hist: [[e.timeStamp, sheet.y]] };
+  // a mouse or pen isn't captured until it moves, so follow it on the window (touch is captured by the browser)
+  window.addEventListener("pointermove", sheetMove);
+  window.addEventListener("pointerup", sheetUp);
+  window.addEventListener("pointercancel", sheetUp);
+}
+function sheetMove(e) {
+  const d = sheet.drag;
+  if (!d || e.pointerId !== d.id) return;
+  if (!d.moved) {   // a little hysteresis, so a tap on a button stays a tap; then it follows the finger 1:1
+    if (Math.abs(e.clientY - d.y0) < 8) return;
+    d.moved = true;
+    try { $("#sheet-head").setPointerCapture(e.pointerId); } catch { /* already released */ }
+  }
+  const lo = 0, hi = sheetY("peek"), H = sheet.el.offsetHeight;
+  let y = d.s0 + (e.clientY - d.y0);
+  if (y < lo) y = lo - rubber(lo - y, H); else if (y > hi) y = hi + rubber(y - hi, H);
+  sheet.y = y; sheetApply();
+  d.hist.push([e.timeStamp, y]);
+  while (d.hist.length > 2 && e.timeStamp - d.hist[0][0] > 100) d.hist.shift();
+}
+function sheetUp(e) {
+  const d = sheet.drag;
+  if (!d || e.pointerId !== d.id) return;
+  sheet.drag = null;
+  window.removeEventListener("pointermove", sheetMove);
+  window.removeEventListener("pointerup", sheetUp);
+  window.removeEventListener("pointercancel", sheetUp);
+  if (!d.moved) { if (d.wasMoving) setSheet(sheet.detent); return; }   // a tap: let it finish where it was going
+  sheet.dragged = true;   // swallow the click that follows a drag
+  setTimeout(() => { sheet.dragged = false; }, 0);
+  const [t0, y0] = d.hist[0], [t1, y1] = d.hist[d.hist.length - 1];
+  const v = Math.max(-4000, Math.min(4000, t1 > t0 ? ((y1 - y0) / (t1 - t0)) * 1000 : 0));   // px/s, a real flick's range
+  const projected = sheet.y + ((v / 1000) * 0.998) / (1 - 0.998);   // where a flick is heading (scroll deceleration)
+  const stops = ["full", "half", "peek"];
+  const detent = stops.reduce((a, b) => (Math.abs(sheetY(b) - projected) < Math.abs(sheetY(a) - projected) ? b : a));
+  // a little bounce only after a flick, and only at the middle stop: at the ends it would lift the sheet off its edge
+  setSheet(detent, null, { velocity: v, damping: detent === "half" && Math.abs(v) > 700 ? 0.85 : 1 });
+}
+function fitOpts(o = {}) {   // fitBounds options that keep the place clear of the top bar and the sheet
+  const base = { maxZoom: 14, ...o };
+  if (!sheet.mounted) return { padding: [40, 40], ...base };
+  return { paddingTopLeft: [20, topInset() + 20], paddingBottomRight: [20, sheetVisible(o.peek ? "peek" : "half") + 20], ...base };
+}
+function revealSelection() {   // after the sheet rises, move the map so the chosen spot isn't under it
+  const ll = state.spot?.latlng || state.selected?._layer?.getBounds().getCenter();
+  if (!ll || !state.map || !sheet.mounted) return;
+  const go = () => state.map.panInside(ll, { paddingTopLeft: [24, topInset() + 24], paddingBottomRight: [24, sheetVisible(sheet.detent) + 24] });
+  if (state.mapMoving) state.map.once("moveend", go); else go();
+}
+function fitMetro() {   // the whole 11-county region
+  if (state.layer) state.map.fitBounds(state.layer.getBounds(), fitOpts({ maxZoom: 11, peek: true, animate: false }));
+}
 
 // The QAP's full 9% scale: location sections (§XI 20, §XII 6, §XIII 3, the larger of §XVIII 5 / §XVII 4, §XXII 2, the
 // 10-point block) = 47, plus the deal sections, 51 (52 in Other Metro, with §XX): 98 / 99. SiteLine scores 46 of the 47;
@@ -1481,7 +1668,7 @@ function route() {
   const m = h.match(/^tract=(\d{11})$/);
   if (m && state.map) {
     const f = state.feats.find((x) => x.properties.g === m[1]);
-    if (f && f !== state.selected) { state.map.fitBounds(f._layer.getBounds(), { maxZoom: 14, padding: [40, 40] }); select(f); }
+    if (f && f !== state.selected) { state.map.fitBounds(f._layer.getBounds(), fitOpts()); select(f); }
   }
 }
 
@@ -1503,31 +1690,31 @@ const TOUR = [
     body: `A free tool for nonprofits looking for places in metro Atlanta to build affordable rental housing with 9% Low-Income
       Housing Tax Credits. It weighs three things: how much a place needs affordable housing, what living there offers residents,
       and how likely a project there is to win the tax credits. This tour takes about a minute.` },
-  { el: () => $("#lookup"), title: "Start with a place",
+  { el: () => $("#lookup"), sheet: ["", "peek"], title: "Start with a place",
     body: "Type an address, or click anywhere on the map. The tool scores that exact spot." },
-  { el: () => $(".mapwrap"), title: "Read the map", before: exampleSite,
+  { el: () => $(".mapwrap"), sheet: ["", "peek"], title: "Read the map", before: exampleSite,
     body: `Each shape is a census tract, a neighborhood of a few thousand people. Brighter blue means a higher priority for your goals.
       We've dropped a pin on an example address, ${EXAMPLE.label.split(",")[0]}, so you can follow along.` },
-  { el: () => $("#bias").closest(".control"), title: "Choose what matters more",
+  { el: () => $("#bias").closest(".control"), sheet: ["priority", "half"], title: "Choose what matters more",
     body: `Slide toward <b>need</b> to favor places with the most housing hardship, or toward <b>opportunity</b> to favor places with
       strong schools, jobs and health. The map and the rankings update as you slide.` },
-  { el: () => $("#score-stack").closest(".control"), title: "Your estimated score", before: () => showLeftPage("score"),
+  { el: () => $("#score-stack").closest(".control"), sheet: ["score", "half"], title: "Your estimated score", before: () => showLeftPage("score"),
     body: `Georgia's housing agency (DCA) scores every 9% application out of 98 points. The <b>blue</b> part comes from the site's
       location; the <b>grey</b> part comes from your project, your "deal". The tick marks last year's funding line, the highest score that wasn't funded, and the
       chance of an award is underneath.` },
-  { el: () => $(".deal-slider"), title: "Your deal points", before: () => showLeftPage("score"),
+  { el: () => $(".deal-slider"), sheet: ["score", "full"], title: "Your deal points", before: () => showLeftPage("score"),
     body: `Not sure yet? Leave this at a typical funded deal (${typicalPoints()} points), or slide it for a quick what-if.` },
-  { el: () => $("#score-page .page-cta"), title: "The deal checklist", before: () => showLeftPage("score"),
+  { el: () => $("#score-page .page-cta"), sheet: ["score", "full"], title: "The deal checklist", before: () => showLeftPage("score"),
     body: `For an exact count, click <b>Fill in your exact deal</b>. The checklist opens on a page of its own: check off what your project has,
       and click an item's arrow to see what it means. Your answers stay in your browser, and the slider steps aside once you start.` },
-  { el: () => $("#rail"), title: "Details for your place", before: () => { showLeftPage("score"); if (state.selected) showRailView("site"); setRail(true); },
+  { el: () => $("#rail"), sheet: ["tracts", "full"], title: "Details for your place", before: () => { showLeftPage("score"); if (state.selected) showRailView("site"); setRail(true); },
     body: `The place you picked opens here: the chance of an award in plain words, and why the area scores the way it does.
       <b>Top tracts</b> goes back to the best-ranked places for your settings, with a download of every tract.` },
-  { el: () => [...document.querySelectorAll("#rail .sl-save"), ...document.querySelectorAll("#rail .sl-open")].find((b) => b.offsetParent), title: "Save places to compare",
+  { el: () => [...document.querySelectorAll("#rail .sl-save"), ...document.querySelectorAll("#rail .sl-open")].find((b) => b.offsetParent), sheet: ["tracts", "full"], title: "Save places to compare",
     before: () => { if (state.selected) showRailView("site"); setRail(true); },
     body: `Like a place? Press <b>Save to shortlist</b>. Your <b>Shortlist</b> keeps up to 12 places with their chances and scores,
       and puts up to 4 side by side, with the best value in each row marked.` },
-  { el: () => $("#menu-btn"), title: "Settings and methodology", before: () => { if (railOverlay.matches) setRail(false); },
+  { el: () => $("#menu-btn"), sheet: ["", "peek"], title: "Settings and methodology", before: () => { if (railOverlay.matches) setRail(false); },
     body: "Change how much each measure counts, or read how every score is built and where the data comes from." },
   { title: "You're ready",
     body: `Look up an address to get started. You can replay this tour any time from <b>How to use</b> at the top of the page.` },
@@ -1573,6 +1760,7 @@ function tourEnd() {
   document.removeEventListener("scroll", tourPlace, true);
   tour.i = -1;
   try { localStorage.setItem(TOUR_KEY, "done"); } catch { /* fine */ }
+  if (sheet.mounted) { setSheet("peek"); fitMetro(); }   // phones: back to the whole region, the map in full view
   (tour.lastFocus?.isConnected ? tour.lastFocus : $("#tour-btn")).focus({ preventScroll: true });
 }
 function tourKey(e) {
@@ -1590,7 +1778,9 @@ function tourGo(i) {
   if (i >= TOUR.length) { tourEnd(); return; }
   tour.i = i;
   const step = TOUR[i], { pop } = tourNodes(), last = i === TOUR.length - 1;
+  if (sheet.mounted) setSheet(step.sheet?.[1] || "peek", step.sheet?.[0] || null, { instant: true });
   step.before?.();
+  if (sheet.mounted && step.sheet) setSheet(step.sheet[1], step.sheet[0] || null, { instant: true });   // before() may move it
   pop.innerHTML = `<div class="t-top"><span class="t-step">${i + 1} of ${TOUR.length}</span>
       <button class="btn icon" type="button" data-tour="close" aria-label="Close the tour">
         <svg class="ico" viewBox="0 0 16 16" aria-hidden="true"><path d="m4 4 8 8M12 4l-8 8"/></svg></button></div>
@@ -1605,6 +1795,7 @@ function tourGo(i) {
   }
   requestAnimationFrame(() => { tourPlace(); pop.querySelector('[data-tour="next"]').focus({ preventScroll: true }); });
   setTimeout(tourPlace, 340);   // after the side panel finishes sliding
+  setTimeout(tourPlace, 700);
 }
 function visibleRect(el) {   // the element's box, clipped to the viewport and to any scrolling panel it sits in
   let r = el.getBoundingClientRect(), top = r.top, left = r.left, right = r.right, bottom = r.bottom;
@@ -1626,6 +1817,8 @@ function tourPlace() {
   spot.hidden = !has;
   if (has) Object.assign(spot.style, { top: `${r.top - pad}px`, left: `${r.left - pad}px`, width: `${r.width + 2 * pad}px`, height: `${r.height + 2 * pad}px` });
   pop.classList.toggle("docked", narrow());
+  // phones: the card docks at the bottom, or at the top when what it points at is low on the screen (the sheet)
+  pop.classList.toggle("docked-top", narrow() && has && r.top + r.height / 2 > innerHeight * 0.45 && r.height < innerHeight * 0.8);
   if (narrow()) { pop.style.top = pop.style.left = ""; return; }
   const w = pop.offsetWidth, h = pop.offsetHeight, W = innerWidth, H = innerHeight;
   const clampY = (y) => Math.max(m, Math.min(H - h - m, y)), clampX = (x) => Math.max(m, Math.min(W - w - m, x));
@@ -1672,7 +1865,9 @@ async function init() {
   applyWeights();
   computePriority();
   readPalette();
+  mountPhone(phoneMQ.matches);
   initMap();
+  if (sheet.mounted) fitMetro();
   $("#loading").hidden = true;
   get("data/grid.json").then((g) => {   // 2 MB; until it arrives, a spot is scored at the tract's best spot
     state.grid = g;
@@ -1718,7 +1913,8 @@ async function init() {
     const b = e.target.closest("[data-page]");
     if (!b) return;
     showLeftPage(b.dataset.page, true);
-    if (narrow()) $("#results").scrollIntoView({ block: "start" });
+    if (sheet.mounted) { if (b.dataset.page !== "deal") setSheet("half", "score"); }
+    else if (narrow()) $("#results").scrollIntoView({ block: "start" });
   });
   $("#site-back").addEventListener("click", () => showRailView("top"));
   loadShortlist(); renderShortlist();
@@ -1739,8 +1935,8 @@ async function init() {
     const b = e.target.closest("button[data-g]");
     if (!b) return;
     const f = state.feats.find((x) => x.properties.g === b.dataset.g), bounds = f._layer.getBounds();
-    if (REDUCED.matches) state.map.fitBounds(bounds, { maxZoom: 14, padding: [40, 40] });
-    else state.map.flyToBounds(bounds, { maxZoom: 14, padding: [40, 40], duration: 0.8 });
+    if (REDUCED.matches) state.map.fitBounds(bounds, fitOpts());
+    else state.map.flyToBounds(bounds, fitOpts({ duration: 0.8 }));
     select(f);
   });
   $("#scatter").addEventListener("click", (e) => {
@@ -1749,13 +1945,23 @@ async function init() {
     const p = pt.matrixTransform(svg.getScreenCTM().inverse());
     let best = null, bd = 64;
     for (const [x, y, f] of svg._pts || []) { const d = (x - p.x) ** 2 + (y - p.y) ** 2; if (d < bd) { bd = d; best = f; } }
-    if (best) { state.map.fitBounds(best._layer.getBounds(), { maxZoom: 14, padding: [40, 40] }); select(best); }
+    if (best) { state.map.fitBounds(best._layer.getBounds(), fitOpts()); select(best); }
   });
   $("#download").addEventListener("click", downloadCsv);
   document.addEventListener("click", (e) => { if (e.target.closest("[data-download]")) downloadCsv(); });
 
   setRail(railOverlay.matches ? false : railPref());
   railOverlay.addEventListener("change", () => setRail(railOverlay.matches ? false : railPref()));
+  phoneMQ.addEventListener("change", () => {
+    mountPhone(phoneMQ.matches);
+    if (sheet.mounted) { state.map.invalidateSize({ pan: false }); fitMetro(); }   // measure the new size first
+  });
+  window.addEventListener("resize", () => { if (sheet.mounted && !sheet.drag) setSheet(sheet.detent, null, { instant: true }); });
+  // phones: searching opens the sheet all the way, so the suggestions have room above the keyboard
+  $("#lookup-input").addEventListener("focus", () => { if (sheet.mounted && sheet.detent !== "full") setSheet("full"); });
+  document.addEventListener("keydown", (e) => {
+    if (e.key === "Escape" && sheet.mounted && sheet.detent !== "peek" && !state.dealPage && !menuIsOpen() && tour.i < 0 && !document.querySelector("dialog[open]")) setSheet("peek");
+  });
   $("#rail-btn").addEventListener("click", () => {
     if (state.dealPage) { closeDealPage(); showRailView("top"); setRail(true); return; }   // from the checklist page: back to the map's list
     const open = $("#rail-btn").getAttribute("aria-expanded") === "true";

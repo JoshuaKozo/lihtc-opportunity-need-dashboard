@@ -835,3 +835,117 @@ dl.details { font-size: 13.5px; line-height: 21px; }
   input[type="range"] { height: 40px; }
   .ranked button { min-height: 48px; }
 }
+
+/* ── phones: the map fills the screen; a bottom sheet holds search and the panels (Apple Maps style) ──
+ * Frosted materials over the map, the system font, 44px targets, press feedback on touch-down. The sheet itself is
+ * moved by app.js (a spring), so only transform changes while it moves. */
+.sheet { display: none; }
+@media (max-width: 759px) {
+  :root { --top: calc(var(--bar-h) + env(safe-area-inset-top)); }
+  body.phone { --font: -apple-system, BlinkMacSystemFont, system-ui, "Segoe UI", Roboto, sans-serif; overflow: hidden; overscroll-behavior: none; height: 100dvh; }
+  body.phone h1, body.phone h2, body.phone .page-title { letter-spacing: -0.015em; }
+
+  /* the top bar floats over the map as a frosted strip */
+  body.phone .appbar {
+    position: fixed; inset: 0 0 auto 0; height: var(--top); padding-top: env(safe-area-inset-top);
+    background: color-mix(in srgb, var(--ground) 70%, transparent);
+    -webkit-backdrop-filter: blur(20px) saturate(180%); backdrop-filter: blur(20px) saturate(180%);
+    border-bottom: 0.5px solid color-mix(in srgb, var(--text) 12%, transparent);
+  }
+  body.phone .rail-btn { display: none; }   /* "Top tracts" is the sheet's Tracts button */
+  body.phone .product .name { font-size: 15px; font-weight: 600; line-height: 19px; letter-spacing: -0.01em; }
+  body.phone .mark { width: 26px; height: 26px; }
+  body.phone .menu-btn:active, body.phone .tour-btn:active { transform: scale(.94); }
+
+  /* the map takes the whole screen */
+  body.phone .app { display: block; height: 100dvh; }
+  body.phone .search { display: none; }      /* its pieces live in the sheet */
+  body.phone .mapwrap { position: fixed; inset: 0; height: auto; min-height: 0; border: 0; }
+  body.phone .leaflet-control-zoom { display: none; }   /* pinch to zoom */
+  body.phone .leaflet-bottom.leaflet-right { bottom: auto; top: calc(var(--top) + 2px); }
+  body.phone .leaflet-control-attribution { border-radius: 6px 0 0 6px; background: color-mix(in srgb, var(--surface) 70%, transparent); }
+  body.phone .loading { top: calc(var(--top) + 12px); }
+  body.phone .legend {
+    top: calc(var(--top) + 8px); bottom: auto; left: 8px; width: 176px; padding: 8px 10px 9px; border-radius: 12px;
+    background: color-mix(in srgb, var(--surface) 76%, transparent); border-color: color-mix(in srgb, var(--text) 10%, transparent);
+    -webkit-backdrop-filter: blur(16px) saturate(180%); backdrop-filter: blur(16px) saturate(180%);
+    box-shadow: 0 2px 10px rgba(0, 0, 0, .1);
+  }
+  body.phone .legend .lg-title { font-size: 12px; line-height: 16px; font-weight: 600; }
+  body.phone .legend .swatches { margin-top: 6px; }
+  body.phone .scrim { display: none; }
+  body.phone .leaflet-tooltip { display: none; }   /* no hover on phones; the sheet shows the place */
+  body.phone .deal-page { inset: var(--top) 0 0 0; }
+
+  /* the sheet */
+  .sheet {
+    display: flex; flex-direction: column; position: fixed; z-index: 15; left: 0; right: 0; bottom: 0;
+    height: calc(100dvh - var(--top) - 6px); transform: translate3d(0, 100%, 0); will-change: transform;
+    background: color-mix(in srgb, var(--surface) 84%, transparent);
+    -webkit-backdrop-filter: blur(28px) saturate(180%); backdrop-filter: blur(28px) saturate(180%);
+    border-radius: 14px 14px 0 0;
+    box-shadow: 0 -0.5px 0 color-mix(in srgb, var(--text) 14%, transparent), 0 -8px 28px rgba(0, 0, 0, .14);
+    padding-left: env(safe-area-inset-left); padding-right: env(safe-area-inset-right);
+  }
+  .sheet-safe { position: absolute; width: 0; height: env(safe-area-inset-bottom); visibility: hidden; }
+  .sheet-head { flex: none; padding: 0 16px 12px; touch-action: none; user-select: none; -webkit-user-select: none; }
+  .sheet-grab { display: block; width: 100%; height: 22px; padding: 0; border: 0; background: none; cursor: grab; }
+  .sheet-grab span { display: block; width: 36px; height: 5px; margin: 7px auto 0; border-radius: 3px; background: color-mix(in srgb, var(--text) 24%, transparent); }
+  .sheet-grab:focus-visible { outline: none; }
+  .sheet-grab:focus-visible span { box-shadow: 0 0 0 3px var(--accent); }
+
+  .sheet-search .lookup { gap: 0; }
+  .sheet-search .lookup .btn { display: none; }   /* the keyboard's Search key submits */
+  .sheet-search .lookup input {
+    height: 40px; border: 0; border-radius: 10px; font-size: 17px; letter-spacing: -0.02em; padding: 0 12px 0 34px;
+    background: color-mix(in srgb, var(--text) 8%, transparent) url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16' fill='none' stroke='%238e8e93' stroke-width='1.6' stroke-linecap='round'%3E%3Ccircle cx='7' cy='7' r='4.75'/%3E%3Cpath d='m10.5 10.5 3 3'/%3E%3C/svg%3E") no-repeat 11px 50% / 16px 16px;
+  }
+  .sheet-search .lookup input:focus-visible { outline: none; box-shadow: 0 0 0 2px var(--accent); }
+  .sheet-search .lookup-note { margin: 6px 2px 0; font-size: 13px; line-height: 18px; }
+  .sheet-search .lookup-note:not(:has(#lookup-status:not(:empty))) { display: none; }   /* only when there's news */
+  .sheet-search .suggest { border-radius: 12px; }
+
+  .sheet-tabs { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 8px; margin-top: 10px; }
+  .sheet-tab {
+    height: 44px; display: flex; align-items: center; justify-content: center; gap: 5px; padding: 0 4px; border: 0; border-radius: 11px;
+    background: color-mix(in srgb, var(--text) 6%, transparent); color: var(--text);
+    font: 500 13px/1 var(--font); letter-spacing: -0.01em; cursor: pointer;
+    transition: transform .1s ease-out, background-color .15s ease-out, color .15s ease-out;
+    -webkit-tap-highlight-color: transparent;
+  }
+  .sheet-tab .ico { width: 17px; height: 17px; flex: none; }
+  .sheet-tab span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .sheet-tab:active { transform: scale(.95); background: color-mix(in srgb, var(--text) 12%, transparent); }
+  .sheet-tab.on { background: var(--accent); color: var(--accent-ink); }
+  .sheet-tab:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+
+  .sheet-body {
+    flex: 1; min-height: 0; overflow-y: auto; overscroll-behavior: contain;
+    border-top: 0.5px solid color-mix(in srgb, var(--text) 10%, transparent);
+    padding-bottom: calc(var(--sheet-y, 0px) + 28px + env(safe-area-inset-bottom));   /* the part below the screen */
+  }
+  .sheet-pane[hidden] { display: none; }
+  .sheet-pane[data-pane="priority"] { padding: 16px 16px 0; }
+  .sheet .controls { margin-top: 0; }
+  .sheet .results { overflow: visible; padding: 4px 16px 0; border: 0; }
+  body.phone .sheet .rail {
+    position: static; transform: none; visibility: visible; width: auto; height: auto; display: block;
+    border: 0; box-shadow: none; background: transparent; transition: none;
+  }
+  .sheet .rail > * { width: auto; }
+  .sheet .rail-view { display: block; }
+  .sheet .rail-view[hidden] { display: none; }
+  .sheet .rail-body { overflow: visible; padding: 0 16px; }
+  .sheet .rail-head { padding: 12px 16px 10px; border-bottom-color: color-mix(in srgb, var(--text) 8%, transparent); }
+  .sheet #rail-close, .sheet #site-close, .sheet #list-close { display: none; }   /* the sheet closes itself */
+  .sheet .card, .sheet .score-card { background: color-mix(in srgb, var(--surface) 92%, transparent); }
+
+  .tour-pop.docked.docked-top { top: calc(var(--top) + 8px); bottom: auto; }
+}
+@media (max-width: 759px) and (prefers-reduced-transparency: reduce) {
+  body.phone .appbar, body.phone .legend, .sheet { background: var(--surface); -webkit-backdrop-filter: none; backdrop-filter: none; }
+}
+@media (max-width: 759px) and (prefers-contrast: more) {
+  .sheet { background: var(--surface); box-shadow: 0 -1px 0 var(--text); }
+  .sheet-tab { border: 1px solid var(--text); }
+}
