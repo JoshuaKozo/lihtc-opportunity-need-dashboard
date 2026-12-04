@@ -1674,6 +1674,7 @@ function route() {
 
 /* ── the guided tour: a first-visit walkthrough of the screen, replayable from "How to use" ── */
 const TOUR_KEY = "site-finder-tour-v2";
+const TOUR_AUTOSTART = false;   // true starts the tour on a first visit; for now it only runs from "How to use"
 const EXAMPLE = { lat: 33.76443, lng: -84.35012, label: "1129 Euclid Ave NE, Atlanta" };
 const narrow = () => window.matchMedia("(max-width: 759px)").matches;
 function exampleSite() {   // a pin to explain, unless the visitor has already picked a place
@@ -2001,7 +2002,7 @@ async function init() {
   $("#tour-btn").addEventListener("click", tourStart);
   let seen = false;
   try { seen = !!localStorage.getItem(TOUR_KEY); } catch { /* fine */ }
-  if (!seen && !location.hash) setTimeout(tourStart, 500);   // first visit, not a shared link
+  if (TOUR_AUTOSTART && !seen && !location.hash) setTimeout(tourStart, 500);   // first visit, not a shared link
 }
 
 init().catch((err) => {
